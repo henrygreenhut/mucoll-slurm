@@ -62,6 +62,12 @@ class TestOccupancyExtension(unittest.TestCase):
         self.assertEqual(remaining[5], (1,))
         self.assertTrue(set(first[5]).isdisjoint(remaining[5]))
 
+    def test_high400_reuses_single_reconstructed_event(self):
+        (row,) = prepare_reuse.POINTS["high400"]
+        self.assertEqual(row[:5], ("n6664", "high400", "n6664", 6664, 1))
+        self.assertEqual(row[5], (0,))
+        self.assertEqual(row[6], "five-region")
+
     def test_task_expansion(self):
         plan = {
             "points": [

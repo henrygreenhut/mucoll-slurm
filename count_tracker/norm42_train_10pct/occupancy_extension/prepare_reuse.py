@@ -50,6 +50,12 @@ POINTS = {
         ("n1666", "occupancy_scan", "n1666", 1666, 1, (1,), "five-region"),
         ("n3332", "high200", "n3332", 3332, 1, (1,), "five-region"),
     ),
+    # 400%-BX endpoint: the single reconstructed full-corpus 400% SIM event.
+    # Sampling is too long for one GPU task; queue it with
+    # queue_collection_wave.sh, which splits the event by collection group.
+    "high400": (
+        ("n6664", "high400", "n6664", 6664, 1, (0,), "five-region"),
+    ),
 }
 REGION_TAGS = (
     "theta_000_030", "theta_030_070", "theta_070_110",
@@ -187,6 +193,12 @@ def prepare(args):
         "onepct": Path(args.onepct_scan).resolve(),
         "high200": Path(args.high200_scan).resolve(),
     }
+    if args.high400_scan is not None:
+        roots["high400"] = Path(args.high400_scan).resolve()
+    missing_roots = {row[1] for row in POINTS[args.wave]} - set(roots)
+    if missing_roots:
+        raise ValueError(
+            f"wave {args.wave} needs --{'-'.join(sorted(missing_roots))}-scan")
     training_cycles = load_training_cycles(args.training_sources)
     needs_occupancy = any(row[1] == "occupancy_scan" for row in POINTS[args.wave])
     pools = provenance = None
@@ -237,6 +249,7 @@ def main():
     parser.add_argument("--occupancy-scan", required=True)
     parser.add_argument("--onepct-scan", required=True)
     parser.add_argument("--high200-scan", required=True)
+    parser.add_argument("--high400-scan", help="Required by the high400 wave")
     parser.add_argument("--training-sources", required=True)
     parser.add_argument("--output", required=True)
     prepare(parser.parse_args())

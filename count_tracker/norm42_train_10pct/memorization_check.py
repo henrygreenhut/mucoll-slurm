@@ -25,7 +25,10 @@ replay produces.  (Sharing a nearest training hit is not a replay signature:
 fresh data matched to a pool of similar size share neighbours just as often.)
 
 Distances use logE, asinh(t / 1 ns), x, y, z, each divided by the median
-within-sensor robust spread of that feature in the training pool.  The
+within-sensor robust spread of that feature in the training pool.  Endcap z
+is the sensor-plane normal: its within-sensor spread is only the silicon
+depth (microns), so dividing by it lets any small off-plane offset dominate
+the distance.  It is dropped for the endcap collections.  The
 program reads only its inputs and writes one JSON summary per collection.
 """
 
@@ -39,6 +42,7 @@ from scipy.spatial import cKDTree
 
 COLLECTIONS = ("VBC", "VEC", "ITBC", "ITEC", "OTBC", "OTEC")
 FEATURES = ("logE", "asinh_t", "x", "y", "z")
+PLANE_NORMAL_FEATURE = {"VEC": "z", "ITEC": "z", "OTEC": "z"}
 MIN_SCALE_HITS = 8           # sensors with fewer training hits do not set scales
 NEAR_COPY_FRACTION = 0.1      # near copy: d1 < 0.1 x median training LOO distance
 RATIO_THRESHOLD = 1 / 3       # Carlini et al. style d1 / d2 test
@@ -60,6 +64,15 @@ def sensor_keys(side, layer, module, sensor):
 
 def feature_rows(log_e, time, x, y, z):
     return np.column_stack([log_e, np.arcsinh(time), x, y, z]).astype(np.float64)
+
+
+def collection_features(short):
+    """Feature names used for one collection, without its plane normal."""
+    return tuple(name for name in FEATURES if name != PLANE_NORMAL_FEATURE.get(short))
+
+
+def select_features(values, names):
+    return values[:, [FEATURES.index(name) for name in names]]
 
 
 def raw_hits(rows):
@@ -89,14 +102,14 @@ def condition_keys(rows):
     return sensor_keys(rows[:, 1], rows[:, 2], rows[:, 3], rows[:, 4])
 
 
-def within_sensor_scales(values, keys, min_hits=MIN_SCALE_HITS):
+def within_sensor_scales(values, keys, min_hits=MIN_SCALE_HITS, names=FEATURES):
     """Median over sensors of each feature's within-sensor IQR / 1.349.
 
     A feature with no within-sensor spread (for example a sensor-plane
     coordinate) keeps unit scale and is reported as degenerate.
     """
     scales, degenerate = [], []
-    for name, column in zip(FEATURES, values.T):
+    for name, column in zip(names, values.T):
         order = np.lexsort((column, keys))
         sorted_keys, sorted_values = keys[order], column[order]
         starts = np.flatnonzero(np.r_[True, sorted_keys[1:] != sorted_keys[:-1]])
@@ -153,7 +166,7 @@ def within_event_neighbour_distance(values, keys, event_codes, workers=1):
     return distance[:, 1]
 
 
-def summarize_arm(d1, d2, delta, scale_reference, self_distance=None):
+def summarize_arm(d1, d2, delta, scale_reference, self_distance=None, names=FEATURES):
     matched = np.isfinite(d1)
     near = d1[matched]
     paired = matched & np.isfinite(d2) & (d2 > 0)
@@ -173,7 +186,7 @@ def summarize_arm(d1, d2, delta, scale_reference, self_distance=None):
             float(np.mean(d1[paired] / d2[paired] < RATIO_THRESHOLD))
             if np.any(paired) else None),
         "median_abs_feature_delta": dict(zip(
-            FEATURES, (float(v) for v in np.median(np.abs(delta[matched]), axis=0))
+            names, (float(v) for v in np.median(np.abs(delta[matched]), axis=0))
         )) if len(near) else None,
     }
     if self_distance is not None:
@@ -207,45 +220,59 @@ def key_count_difference(keys, reference_keys):
     return int(np.abs(left - right).sum())
 
 
-def check_collection(short, datasets, points, sim_hits, max_events=None, workers=1):
+def load_training_pool(short, datasets):
+    """Feature names and unscaled training-pool and validation hits."""
     datasets = Path(datasets).resolve()
     dataset_manifest = json.loads((datasets / "dataset_manifest.json").read_text())
     data = np.load(Path(dataset_manifest["data_root"]) / f"{short}_data.npy", mmap_mode="r")
     provenance = datasets / short / "provenance"
     train_rows = np.sort(np.load(provenance / "train_full_row_index.npy"))
     val_rows = np.sort(np.load(provenance / "val_full_row_index.npy"))
-
+    names = collection_features(short)
     pool, pool_keys = raw_hits(data[train_rows])
     val, val_keys = raw_hits(data[val_rows])
+    return names, select_features(pool, names), pool_keys, select_features(val, names), val_keys
+
+
+def load_event(short, event, sim_hits, names):
+    """Generated and SIM hits of one evaluation event, plus a count report."""
+    base = event["point"]
+    gen_path = (base / "count_samples" / event["split"] / event["event_id"]
+                / f"tabddpm_{short}_samples.npy")
+    cond_path = (base / "conditions" / event["split"] / event["event_id"]
+                 / f"{short}_conditions.npy")
+    gen, gen_keys = generated_hits(np.load(gen_path))
+    requested_keys = condition_keys(np.load(cond_path))
+    with np.load(Path(sim_hits) / f"{event['event_id']}.npz") as extracted:
+        sim, sim_keys = raw_hits(extracted[short])
+    report = {
+        "event_id": event["event_id"],
+        "point": str(base),
+        "requested_hits": int(len(requested_keys)),
+        "generated_hits": int(len(gen_keys)),
+        "sim_hits": int(len(sim_keys)),
+        "sim_vs_requested_sensor_count_difference": key_count_difference(
+            sim_keys, requested_keys),
+    }
+    return (select_features(gen, names), gen_keys,
+            select_features(sim, names), sim_keys, report)
+
+
+def check_collection(short, datasets, points, sim_hits, max_events=None, workers=1):
+    names, pool, pool_keys, val, val_keys = load_training_pool(short, datasets)
 
     events = evaluation_events(points, max_events)
     gen_parts, sim_parts, event_reports = [], [], []
     for code, event in enumerate(events):
-        base = event["point"]
-        gen_path = (base / "count_samples" / event["split"] / event["event_id"]
-                    / f"tabddpm_{short}_samples.npy")
-        cond_path = (base / "conditions" / event["split"] / event["event_id"]
-                     / f"{short}_conditions.npy")
-        gen, gen_keys = generated_hits(np.load(gen_path))
-        requested_keys = condition_keys(np.load(cond_path))
-        with np.load(Path(sim_hits) / f"{event['event_id']}.npz") as extracted:
-            sim, sim_keys = raw_hits(extracted[short])
-        event_reports.append({
-            "event_id": event["event_id"],
-            "point": str(base),
-            "requested_hits": int(len(requested_keys)),
-            "generated_hits": int(len(gen_keys)),
-            "sim_hits": int(len(sim_keys)),
-            "sim_vs_requested_sensor_count_difference": key_count_difference(
-                sim_keys, requested_keys),
-        })
+        gen, gen_keys, sim, sim_keys, report = load_event(short, event, sim_hits, names)
+        event_reports.append(report)
         gen_parts.append((gen, gen_keys, np.full(len(gen_keys), code)))
         sim_parts.append((sim, sim_keys, np.full(len(sim_keys), code)))
 
     gen, gen_keys, gen_codes = (np.concatenate(v) for v in zip(*gen_parts))
     sim, sim_keys, sim_codes = (np.concatenate(v) for v in zip(*sim_parts))
 
-    scales, degenerate = within_sensor_scales(pool, pool_keys)
+    scales, degenerate = within_sensor_scales(pool, pool_keys, names=names)
     arms = {"training_pool": pool, "validation": val, "generated": gen, "sim": sim}
     arm_keys = {"training_pool": pool_keys, "validation": val_keys,
                 "generated": gen_keys, "sim": sim_keys}
@@ -276,10 +303,11 @@ def check_collection(short, datasets, points, sim_hits, max_events=None, workers
 
     summaries = {
         "training_pool_leave_one_out": summarize_arm(
-            loo_d1, loo_d2, delta(loo, loo_index), scale_reference),
+            loo_d1, loo_d2, delta(loo, loo_index), scale_reference, names=names),
         "validation": summarize_arm(
             distance[arm("validation"), 0], distance[arm("validation"), 1],
-            delta(arm("validation"), index[arm("validation"), 0]), scale_reference),
+            delta(arm("validation"), index[arm("validation"), 0]), scale_reference,
+            names=names),
     }
     for name, codes in (("generated", gen_codes), ("sim", sim_codes)):
         rows = arm(name)
@@ -287,14 +315,14 @@ def check_collection(short, datasets, points, sim_hits, max_events=None, workers
             distance[rows, 0], distance[rows, 1],
             delta(rows, index[rows, 0]), scale_reference,
             self_distance=within_event_neighbour_distance(
-                query[rows], arm_keys[name], codes, workers))
+                query[rows], arm_keys[name], codes, workers), names=names)
 
     gen_median = summaries["generated"]["d1_quantiles"]["q50"]
     sim_median = summaries["sim"]["d1_quantiles"]["q50"]
     return {
         "collection": short,
-        "features": list(FEATURES),
-        "feature_scales": dict(zip(FEATURES, (float(v) for v in scales))),
+        "features": list(names),
+        "feature_scales": dict(zip(names, (float(v) for v in scales))),
         "degenerate_features": degenerate,
         "training_loo_median_distance": scale_reference,
         "near_copy_threshold": NEAR_COPY_FRACTION * scale_reference,

@@ -20,11 +20,16 @@ eval "$(conda shell.bash hook)"
 conda activate genbib
 export PYTHONNOUSERSITE=1
 
+# POINTS (space separated) overrides the two fresh 10% cohorts, e.g. with
+# the matching replay-control points.
+POINTS="${POINTS:-$EXT/priority1_10pct_first5/n0167 $EXT/priority3_10pct_second5/n0167}"
+POINT_ARGS=()
+for point in $POINTS; do POINT_ARGS+=(--point "$point"); done
+
 python "$CT_DIR/norm42_train_10pct/memorization_check.py" \
   --collection "$collection" \
   --datasets "$STUDY/datasets" \
-  --point "$EXT/priority1_10pct_first5/n0167" \
-  --point "$EXT/priority3_10pct_second5/n0167" \
+  "${POINT_ARGS[@]}" \
   --sim-hits "$MEMO_ROOT/sim_hits" \
   --workers "${SLURM_CPUS_PER_TASK:-1}" \
-  --output "$MEMO_ROOT/reports"
+  --output "${MEMO_OUTPUT:-$MEMO_ROOT/reports}"
