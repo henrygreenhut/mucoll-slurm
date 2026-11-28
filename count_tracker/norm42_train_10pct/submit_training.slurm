@@ -33,4 +33,5 @@ python "$CT_DIR/norm42_train_10pct/train_collection.py" \
   --collection "$collection" \
   --dataset-root "$DATASET_ROOT" \
   --paper1-root "$PAPER1_10PCT" \
-  --output-root "$MODEL_OUTPUT"
+  --output-root "$MODEL_OUTPUT" \
+  --corpus "${CORPUS:-10pct}"

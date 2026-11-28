@@ -63,7 +63,7 @@ def summary(values):
     }
 
 
-def build(root, report_paths):
+def build(root, report_paths, arm="replay"):
     root = Path(root).resolve()
     plan = json.loads((root / "plan.json").read_text())
     counts = cached_counts(report_paths)
@@ -76,23 +76,22 @@ def build(root, report_paths):
                 raise KeyError(f"no cached SIM count for {key}")
             replay = event_tracks(root / point["tag"], event["event_id"], "COUNT",
                                   point["reconstruction"])
-            rows.append({"event_id": event["event_id"], "replay_tracks": replay,
+            rows.append({"event_id": event["event_id"], f"{arm}_tracks": replay,
                          "sim_tracks": counts[key]["sim"],
                          "count_10pct_tracks": counts[key]["count_10pct"]})
-        totals = {arm: sum(row[f"{arm}_tracks"] for row in rows)
-                  for arm in ("sim", "replay", "count_10pct")}
+        arms = ("sim", arm, "count_10pct")
+        totals = {name: sum(row[f"{name}_tracks"] for row in rows) for name in arms}
         results.append({
             "tag": point["tag"],
             "files_per_polarity": point["files_per_polarity"],
             "fraction_of_full_bx_reference": point["fraction_of_full_bx_reference"],
             "reconstruction": point["reconstruction"],
-            **{arm: summary([row[f"{arm}_tracks"] for row in rows])
-               for arm in ("sim", "replay", "count_10pct")},
-            "replay_over_sim": totals["replay"] / totals["sim"],
+            **{name: summary([row[f"{name}_tracks"] for row in rows]) for name in arms},
+            f"{arm}_over_sim": totals[arm] / totals["sim"],
             "count_10pct_over_sim": totals["count_10pct"] / totals["sim"],
             "paired": rows,
         })
-    return {"kind": "norm42_10pct_training_pool_replay_report", "mode": plan["mode"],
+    return {"kind": "norm42_10pct_training_pool_replay_report", "mode": plan["mode"], "arm": arm,
             "cached_reports": [str(Path(p).resolve()) for p in report_paths],
             "results": results}
 
@@ -104,11 +103,13 @@ def main():
                         help="occupancy-extension report.json holding SIM counts")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--csv", type=Path, required=True)
+    parser.add_argument("--arm", default="replay", help="label of the plan's COUNT arm")
     args = parser.parse_args()
-    report = build(args.root, args.cached_report)
+    arm = args.arm
+    report = build(args.root, args.cached_report, arm)
     args.output.write_text(json.dumps(report, indent=2) + "\n")
-    fields = ("tag", "bx_fraction", "events", "sim_mean_tracks", "replay_mean_tracks",
-              "count_10pct_mean_tracks", "replay_over_sim", "count_10pct_over_sim")
+    fields = ("tag", "bx_fraction", "events", "sim_mean_tracks", f"{arm}_mean_tracks",
+              "count_10pct_mean_tracks", f"{arm}_over_sim", "count_10pct_over_sim")
     with args.csv.open("w", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -116,18 +117,18 @@ def main():
             writer.writerow({
                 "tag": row["tag"], "bx_fraction": row["fraction_of_full_bx_reference"],
                 "events": row["sim"]["events"], "sim_mean_tracks": row["sim"]["mean"],
-                "replay_mean_tracks": row["replay"]["mean"],
+                f"{arm}_mean_tracks": row[arm]["mean"],
                 "count_10pct_mean_tracks": row["count_10pct"]["mean"],
-                "replay_over_sim": row["replay_over_sim"],
+                f"{arm}_over_sim": row[f"{arm}_over_sim"],
                 "count_10pct_over_sim": row["count_10pct_over_sim"],
             })
-    print(f"{'tag':14} {'BX%':>7} {'ev':>3} {'SIM':>10} {'replay':>10} {'COUNT10':>10} "
-          f"{'replay/SIM':>10} {'COUNT10/SIM':>11}")
+    print(f"{'tag':14} {'BX%':>7} {'ev':>3} {'SIM':>10} {arm:>10} {'COUNT10':>10} "
+          f"{arm + '/SIM':>10} {'COUNT10/SIM':>11}")
     for row in report["results"]:
         print(f"{row['tag']:14} {100 * row['fraction_of_full_bx_reference']:7.3f} "
               f"{row['sim']['events']:3d} {row['sim']['mean']:10.1f} "
-              f"{row['replay']['mean']:10.1f} {row['count_10pct']['mean']:10.1f} "
-              f"{row['replay_over_sim']:10.3f} {row['count_10pct_over_sim']:11.3f}")
+              f"{row[arm]['mean']:10.1f} {row['count_10pct']['mean']:10.1f} "
+              f"{row[f'{arm}_over_sim']:10.3f} {row['count_10pct_over_sim']:11.3f}")
 
 
 if __name__ == "__main__":

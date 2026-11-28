@@ -42,9 +42,9 @@ def paper1_commit(root):
     return marker.read_text().strip()
 
 
-def model_name(collection):
+def model_name(collection, corpus="10pct"):
     return (
-        f"{collection}_TABDDPM_norm42_10pct_local_phi_"
+        f"{collection}_TABDDPM_norm42_{corpus}_local_phi_"
         "cond-side-layer-module-sensor_"
         "t1000_s200000_h2048x5_dim1024_b4096"
     )
@@ -111,7 +111,7 @@ def import_train(paper1_root):
     return importlib.import_module("train").train
 
 
-def train_collection(collection, dataset_root, paper1_root, output_root):
+def train_collection(collection, dataset_root, paper1_root, output_root, corpus="10pct"):
     import torch
 
     if collection not in COLLECTIONS:
@@ -124,7 +124,7 @@ def train_collection(collection, dataset_root, paper1_root, output_root):
 
     output_root = Path(output_root).resolve()
     output_root.mkdir(parents=True, exist_ok=True)
-    destination = output_root / model_name(collection)
+    destination = output_root / model_name(collection, corpus)
     partial = destination.with_name(destination.name + ".partial")
     if destination.exists() or partial.exists():
         raise FileExistsError(destination if destination.exists() else partial)
@@ -184,6 +184,7 @@ def train_collection(collection, dataset_root, paper1_root, output_root):
         run_config = {
             "status": "training_completed",
             "collection": collection,
+            "corpus": corpus,
             "paper1_commit": PAPER1_COMMIT,
             "dataset_source": str(collection_root),
             "dataset_split_manifest_sha256": sha256(split_manifest_path),
@@ -236,9 +237,12 @@ def main():
     parser.add_argument("--dataset-root", required=True)
     parser.add_argument("--paper1-root", required=True)
     parser.add_argument("--output-root", required=True)
+    parser.add_argument("--corpus", default="10pct",
+                        help="corpus label in the model directory name")
     args = parser.parse_args()
     train_collection(
-        args.collection, args.dataset_root, args.paper1_root, args.output_root
+        args.collection, args.dataset_root, args.paper1_root, args.output_root,
+        args.corpus,
     )
 
 
