@@ -13,6 +13,10 @@ reconstructions of an existing point:
 
 Each replay point directory receives symlinks to the source conditions and
 sources.json, so memorization_check.py and coverage_check.py also accept it.
+
+--pool-data-root replaces the 10%-corpus training pool by every row of a
+Norm42 data root (the full-corpus model's corpus): <output>/pool holds the
+manifest to pass to replay_sampler.py as --datasets.
 """
 
 import argparse
@@ -59,7 +63,7 @@ def fresh_points(scan_root):
         }
 
 
-def prepare(output, mode, reuse_plans=(), fresh_scans=(), seed=12345):
+def prepare(output, mode, reuse_plans=(), fresh_scans=(), seed=12345, pool_data_root=None):
     output = Path(output)
     if output.exists():
         raise FileExistsError(f"refusing to replace {output}")
@@ -81,8 +85,13 @@ def prepare(output, mode, reuse_plans=(), fresh_scans=(), seed=12345):
         source = Path(point["source_point"])
         (directory / "conditions").symlink_to(source / "conditions")
         (directory / "sources.json").symlink_to(source / "sources.json")
+    if pool_data_root is not None:
+        (output / "pool").mkdir()
+        (output / "pool" / "dataset_manifest.json").write_text(json.dumps({
+            "data_root": str(Path(pool_data_root).resolve()), "pool": "all_rows"}, indent=2) + "\n")
     plan = {
         "kind": "norm42_10pct_training_pool_replay_plan",
+        "pool": "10pct_training" if pool_data_root is None else str(Path(pool_data_root).resolve()),
         "mode": mode,
         "seed": seed,
         "comparison": "training-pool replay versus the existing paired SIM reconstructions",
@@ -101,10 +110,12 @@ def main():
     parser.add_argument("--reuse-plan", action="append", default=[])
     parser.add_argument("--fresh-scan", action="append", default=[])
     parser.add_argument("--seed", type=int, default=12345)
+    parser.add_argument("--pool-data-root", help="replay from every row of this data root")
     args = parser.parse_args()
     if not (args.reuse_plan or args.fresh_scan):
         parser.error("give at least one --reuse-plan or --fresh-scan")
-    plan = prepare(args.output, args.mode, args.reuse_plan, args.fresh_scan, args.seed)
+    plan = prepare(args.output, args.mode, args.reuse_plan, args.fresh_scan, args.seed,
+                   args.pool_data_root)
     for point in plan["points"]:
         print(f"{point['tag']:14} {100 * point['fraction_of_full_bx_reference']:7.3f}% "
               f"{len(point['events'])} events  {point['reconstruction']}")

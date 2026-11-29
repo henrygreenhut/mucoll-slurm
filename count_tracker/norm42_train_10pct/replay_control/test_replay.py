@@ -125,6 +125,27 @@ class TestReplayRows(unittest.TestCase):
         self.assertAlmostEqual(widths["x"], 1.0 / rs.MEDIAN_ABS_NORMAL)
 
 
+class TestFullPool(unittest.TestCase):
+    def test_all_rows_pool_uses_every_data_row(self):
+        rng = np.random.default_rng(12)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "raw").mkdir()
+            rows = pool_rows(rng, 50).astype(np.float32)
+            np.save(root / "raw" / "VBC_data.npy", rows)
+            reuse = root / "reuse"
+            (reuse / "n0010" / "conditions").mkdir(parents=True)
+            (reuse / "n0010" / "sources.json").write_text("{}")
+            (reuse / "plan.json").write_text(json.dumps({"points": [{
+                "tag": "n0010", "sim_source_point": "/sim/n0010", "reconstruction": "unsplit",
+                "files_per_polarity": 10, "fraction_of_full_bx_reference": 10 / 1666,
+                "events": [], "training_overlap": []}]}))
+            plan = pr.prepare(root / "replay", "exact", [reuse / "plan.json"],
+                              pool_data_root=root / "raw")
+            self.assertEqual(plan["pool"], str((root / "raw").resolve()))
+            np.testing.assert_array_equal(rs.training_rows("VBC", root / "replay" / "pool"), rows)
+
+
 class TestEndToEnd(unittest.TestCase):
     def test_replay_writes_count_layout_and_plan_runs_downstream(self):
         rng = np.random.default_rng(9)

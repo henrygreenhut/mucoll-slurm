@@ -206,10 +206,17 @@ def replay(datasets, conditions, split, output, mode, seed, event_ids=None,
 
 
 def training_rows(short, datasets):
-    """Raw 10-column training-pool rows of one collection."""
+    """Raw 10-column training-pool rows of one collection.
+
+    A manifest with "pool": "all_rows" (prepare_replay.py --pool-data-root)
+    uses every row of the data root, e.g. the whole Norm42 corpus behind the
+    full-corpus model.
+    """
     datasets = Path(datasets).resolve()
     manifest = json.loads((datasets / "dataset_manifest.json").read_text())
     data = np.load(Path(manifest["data_root"]) / f"{short}_data.npy", mmap_mode="r")
+    if manifest.get("pool") == "all_rows":
+        return np.asarray(data)
     rows = np.sort(np.load(datasets / short / "provenance" / "train_full_row_index.npy"))
     return np.asarray(data[rows])
 
