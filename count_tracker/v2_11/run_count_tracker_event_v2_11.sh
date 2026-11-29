@@ -8,6 +8,8 @@ CT_DIR="${CT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 V2_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSIGN_PYTHON="${ASSIGN_PYTHON:-python3}"
 CELLID_CHUNK_SIZE="${CELLID_CHUNK_SIZE:-200000}"
+# Largest fraction of COUNT hits CellID assignment may drop.
+COUNT_TOLERANCE="${COUNT_TOLERANCE:-0.05}"
 
 CONDITIONS=""; CONSTRUCTION=""; SPLIT=""; EVENT_ID=""
 COUNT_SAMPLES=""; GEOMAP=""; ONLY=""; OUTPUT=""; STOP_AFTER=""
@@ -109,7 +111,7 @@ fi
 export CTS_CT_DIR="$CT_DIR" CTS_CONDITIONS="$CONDITIONS"
 export CTS_CONSTRUCTION="$CONSTRUCTION" CTS_SPLIT="$SPLIT" CTS_EVENT_ID="$EVENT_ID"
 export CTS_V2_DIR="$V2_DIR" CTS_OUTPUT="$OUTPUT"
-export CTS_DO_SIM="$DO_SIM" CTS_DO_COUNT="$DO_COUNT"
+export CTS_DO_SIM="$DO_SIM" CTS_DO_COUNT="$DO_COUNT" CTS_COUNT_TOLERANCE="$COUNT_TOLERANCE"
 
 apptainer exec --pwd "$CT_DIR" --bind /oscar:/oscar,"$CT_DIR:$CT_DIR:ro" "$IMAGE_V2_11" bash -lc '
     set -eo pipefail
@@ -120,6 +122,7 @@ apptainer exec --pwd "$CT_DIR" --bind /oscar:/oscar,"$CT_DIR:$CT_DIR:ro" "$IMAGE
             --conditions "$CTS_CONDITIONS" --construction "$CTS_CONSTRUCTION" \
             --split "$CTS_SPLIT" --event-id "$CTS_EVENT_ID" \
             --sample COUNT --arrays "$CTS_OUTPUT/COUNT/assigned" \
+            --count-tolerance "$CTS_COUNT_TOLERANCE" \
             --output "$CTS_OUTPUT/COUNT/input"
     fi
     if [ "$CTS_DO_SIM" -eq 1 ]; then

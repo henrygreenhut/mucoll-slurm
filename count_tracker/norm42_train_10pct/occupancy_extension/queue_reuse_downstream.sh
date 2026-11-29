@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 # Queue input through report for a prepared reuse plan after sampling completes.
+# An empty AFTEROK queues the inputs at once (sampling already finished).
 set -euo pipefail
 
-for name in CT_DIR EXT_ROOT AFTEROK GENBIB_DIR GEOMAP IMAGE_V2_11 IMAGE BENCHMARK_DIR; do
+for name in CT_DIR EXT_ROOT GENBIB_DIR GEOMAP IMAGE_V2_11 IMAGE BENCHMARK_DIR; do
   [ -n "${!name:-}" ] || { echo "export $name before queueing" >&2; exit 1; }
 done
+INPUT_DEPENDENCY=()
+[ -z "${AFTEROK:-}" ] || INPUT_DEPENDENCY=(--dependency="afterok:$AFTEROK")
 PLAN="$EXT_ROOT/plan.json"; test -f "$PLAN"; mkdir -p "$EXT_ROOT/logs"
 HELPER="$CT_DIR/norm42_train_10pct/occupancy_extension/plan_task.py"
 EVENTS=$(python3 "$HELPER" --plan "$PLAN" --stage event --index 0 --count)
 REGIONS=$(python3 "$HELPER" --plan "$PLAN" --stage region --index 0 --count)
 
-INPUT=$(sbatch --parsable --dependency="afterok:$AFTEROK" \
+INPUT=$(sbatch --parsable "${INPUT_DEPENDENCY[@]}" \
   --array="0-$((EVENTS - 1))%${INPUT_CONCURRENCY:-6}" \
   --mem="${INPUT_MEM:-64G}" --time="${INPUT_TIME:-24:00:00}" \
   --export=ALL,CT_DIR="$CT_DIR",EXT_ROOT="$EXT_ROOT",GENBIB_DIR="$GENBIB_DIR",GEOMAP="$GEOMAP",IMAGE_V2_11="$IMAGE_V2_11" \

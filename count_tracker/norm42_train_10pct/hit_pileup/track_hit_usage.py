@@ -80,7 +80,10 @@ def region_tracks(path):
         hit_index = one_event(tree, "_AllTracks_trackerHits/_AllTracks_trackerHits.index").astype(np.int64)
         hit_collection = one_event(
             tree, "_AllTracks_trackerHits/_AllTracks_trackerHits.collectionID").astype(np.int64)
-        available = sum(len(one_event(tree, f"{digi}Split/{digi}Split.cellID")) for digi, _, _ in DIGI)
+        # Theta-region outputs carry the region's <digi>Split hits; unsplit
+        # outputs carry the digitized collections themselves.
+        names = [f"{digi}Split" if f"{digi}Split" in tree else digi for digi, _, _ in DIGI]
+        available = sum(len(one_event(tree, f"{name}/{name}.cellID")) for name in names)
     n_hits = end[selected] - begin[selected]
     refs = [np.arange(b, e) for b, e in zip(begin[selected], end[selected])]
     refs = np.concatenate(refs) if refs else np.zeros(0, np.int64)
