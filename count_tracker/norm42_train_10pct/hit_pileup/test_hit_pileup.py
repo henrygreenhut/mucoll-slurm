@@ -12,8 +12,10 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import hit_distributions as hd  # noqa: E402
 import hit_proximity as hp  # noqa: E402
 import spec  # noqa: E402
+import track_hit_usage as thu  # noqa: E402
 from test_memorization_check import as_generated, raw_rows  # noqa: E402
 
 
@@ -71,6 +73,51 @@ class TestProximity(unittest.TestCase):
         self.assertGreater(arms["replay"]["mean"]["exact_duplicate_fraction"], 0.5)
         self.assertEqual(arms["sim"]["mean"]["exact_duplicate_fraction"], 0.0)
         self.assertEqual(arms["replay"]["sim_same_events"]["events"], 3)
+
+
+class TestDistributions(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(3)
+        self.keys = np.repeat(np.arange(50), 40)
+        self.values = rng.normal(size=(len(self.keys), 5)) + self.keys[:, None]
+        self.names = ("logE", "asinh_t", "x", "y")
+        self.scales = np.ones(4)
+
+    def test_identical_hits_have_zero_distance_and_unit_spread(self):
+        result = hd.compare(self.values, self.keys, self.values, self.keys, self.names, self.scales)
+        self.assertEqual(result["sensors"], 50)
+        for name in self.names:
+            self.assertAlmostEqual(result["local"][name], 0.0)
+            self.assertAlmostEqual(result["spread"][name], 1.0)
+        self.assertAlmostEqual(result["global"]["logE"], 0.0)
+
+    def test_broadened_hits_show_wider_spread_and_distance(self):
+        rng = np.random.default_rng(4)
+        centre = self.keys[:, None].astype(float)
+        broad = centre + 2 * (self.values - centre)
+        shifted = rng.permutation(len(self.keys))   # sensor order is irrelevant
+        result = hd.compare(broad[shifted], self.keys[shifted], self.values, self.keys,
+                            self.names, self.scales)
+        for name in self.names:
+            self.assertAlmostEqual(result["spread"][name], 2.0, places=6)
+            self.assertGreater(result["local"][name], 0.5)
+
+    def test_sparse_sensors_are_skipped(self):
+        keys = np.r_[self.keys, [99] * (hd.MIN_HITS - 1)]
+        values = np.r_[self.values, np.zeros((hd.MIN_HITS - 1, 5))]
+        result = hd.compare(values, keys, values, keys, self.names, self.scales)
+        self.assertEqual(result["sensors"], 50)
+
+
+class TestLayerUsage(unittest.TestCase):
+    def test_used_hits_are_counted_once_per_layer(self):
+        layer = lambda n: n << thu.LAYER_SHIFT | 1            # system 1
+        cells = np.array([layer(0), layer(0), layer(2), layer(2), layer(2)], dtype=np.uint64)
+        other = np.array([layer(1)], dtype=np.uint64)
+        hit_collection = np.array([7, 7, 7, 9])
+        hit_index = np.array([0, 2, 2, 0])                 # hit 2 used by two tracks
+        usage = thu.layer_usage(hit_collection, hit_index, [("VBC", 7, cells), ("VEC", 9, other)])
+        self.assertEqual(usage, {"VBC/0": [2, 1], "VBC/2": [3, 1], "VEC/1": [1, 1]})
 
 
 class TestSpec(unittest.TestCase):

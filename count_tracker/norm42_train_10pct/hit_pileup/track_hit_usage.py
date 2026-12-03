@@ -9,7 +9,8 @@ not merged here; they reach the CKF as separate hits on the same spot.
 
 Reconstruction (SiTracks of the unsplit or five theta-region CKF outputs):
 tracks, hits per track, digitized hits available and used, and the fraction
-of used hits shared by more than one track.
+of used hits shared by more than one track; available and used hits are also
+broken down by collection and layer (from the CellID) and by theta region.
 """
 
 import argparse
@@ -27,9 +28,11 @@ DIGI = (
     ("OTBarrelHits", "OTBarrelHitsRelations", "OuterTrackerBarrelCollection"),
     ("OTEndcapHits", "OTEndcapHitsRelations", "OuterTrackerEndcapCollection"),
 )
+SHORT = ("VBC", "VEC", "ITBC", "ITEC", "OTBC", "OTEC")      # in DIGI order
 REGIONS = ("theta_000_030", "theta_030_070", "theta_070_110", "theta_110_150", "theta_150_180")
 QUANTILES = (10, 25, 50, 75, 90)
 MAX_HITS_BIN = 30
+LAYER_SHIFT, LAYER_MASK = 7, 0x3F    # system:0:5,side:5:-2,layer:7:6,...
 
 
 def one_event(tree, branch):
@@ -67,9 +70,36 @@ def digitization(path):
     return {"collections": rows, "total": total}
 
 
+def collection_ids(root):
+    """podio collection name -> collection ID of the events tree."""
+    info = root["podio_metadata"]
+    prefix = "events___CollectionTypeInfo/events___CollectionTypeInfo"
+    ids = info[f"{prefix}.collectionID"].array(library="np")[0]
+    names = info[f"{prefix}.name"].array(library="np")[0]
+    return {str(name): int(cid) for name, cid in zip(names, ids)}
+
+
+def layer_usage(hit_collection, hit_index, collections):
+    """{"<short>/<layer>": [available, used]} from the used (ID, index) pairs.
+
+    collections: (short, collection ID, CellIDs) of the hits tracks can use.
+    """
+    usage = {}
+    for short, cid, cell_ids in collections:
+        layers = (np.asarray(cell_ids, dtype=np.uint64) >> np.uint64(LAYER_SHIFT)) & np.uint64(LAYER_MASK)
+        layers = layers.astype(np.int64)
+        used = np.unique(hit_index[hit_collection == cid])
+        available = np.bincount(layers, minlength=LAYER_MASK + 1)
+        taken = np.bincount(layers[used], minlength=LAYER_MASK + 1)
+        for layer in np.flatnonzero(available):
+            usage[f"{short}/{layer}"] = [int(available[layer]), int(taken[layer])]
+    return usage
+
+
 def region_tracks(path):
     import uproot
     with uproot.open(path) as root:
+        ids = collection_ids(root)
         tree = root["events"]
         selected = one_event(tree, "SiTracks_objIdx/SiTracks_objIdx.index").astype(np.int64)
         begin = one_event(tree, "AllTracks/AllTracks.trackerHits_begin").astype(np.int64)
@@ -83,16 +113,19 @@ def region_tracks(path):
         # Theta-region outputs carry the region's <digi>Split hits; unsplit
         # outputs carry the digitized collections themselves.
         names = [f"{digi}Split" if f"{digi}Split" in tree else digi for digi, _, _ in DIGI]
-        available = sum(len(one_event(tree, f"{name}/{name}.cellID")) for name in names)
+        cell_ids = [one_event(tree, f"{name}/{name}.cellID") for name in names]
+    available = sum(len(c) for c in cell_ids)
     n_hits = end[selected] - begin[selected]
     refs = [np.arange(b, e) for b, e in zip(begin[selected], end[selected])]
     refs = np.concatenate(refs) if refs else np.zeros(0, np.int64)
     pairs = hit_collection[refs] << 32 | hit_index[refs]
     _, uses = np.unique(pairs, return_counts=True)
+    layers = layer_usage(hit_collection[refs], hit_index[refs],
+                         [(short, ids[name], c) for short, name, c in zip(SHORT, names, cell_ids)])
     with np.errstate(divide="ignore", invalid="ignore"):
         reduced = chi2[selected] / ndf[selected]
     return {"n_hits": n_hits, "uses": uses, "available": int(available),
-            "reduced_chi2": reduced, "holes": holes[selected]}
+            "reduced_chi2": reduced, "holes": holes[selected], "layers": layers}
 
 
 def reconstruction(arm_dir, mode):
@@ -102,6 +135,15 @@ def reconstruction(arm_dir, mode):
     else:
         paths = [arm_dir / "theta_reco" / r / "reco_output.edm4hep.root" for r in REGIONS]
     parts = [region_tracks(path) for path in paths]
+    layers = {}
+    for part in parts:
+        for key, (available, used) in part["layers"].items():
+            total = layers.setdefault(key, [0, 0])
+            total[0] += available
+            total[1] += used
+    regions = {name: {"tracks": int(len(p["n_hits"])), "available_hits": p["available"],
+                      "unique_hits_used": int(len(p["uses"]))}
+               for name, p in zip(["unsplit"] if mode == "unsplit" else REGIONS, parts)}
     n_hits = np.concatenate([p["n_hits"] for p in parts])
     uses = np.concatenate([p["uses"] for p in parts])
     chi2 = np.concatenate([p["reduced_chi2"] for p in parts])
@@ -123,6 +165,8 @@ def reconstruction(arm_dir, mode):
         "tracks_per_used_hit": float(uses.mean()) if len(uses) else None,
         "reduced_chi2_median": float(np.median(chi2[finite])) if finite.any() else None,
         "holes_mean": float(holes.mean()) if len(holes) else None,
+        "layers": {key: {"available": a, "used": u} for key, (a, u) in sorted(layers.items())},
+        "regions": regions,
     }
 
 

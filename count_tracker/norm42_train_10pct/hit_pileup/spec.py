@@ -50,7 +50,8 @@ def layout(cmp_root):
         reco = [(ext / "priority2_fast_two_27pct" / tag, {"COUNT": "count_10pct"}),
                 (replay / "exact_main" / tag, {"COUNT": "replay_10pct"}),
                 (replay / "full_pool" / tag, {"COUNT": "replay_full"}),
-                (study / "corpus_1pct" / "eval" / tag, {"COUNT": "count_1pct"})]
+                (study / "corpus_1pct" / "eval" / tag, {"COUNT": "count_1pct"}),
+                (study / "full_model_low" / tag, {"COUNT": "count_full"})]
         if tag == "n0464":
             reco.append((ext / "priority4_remaining_three_27pct" / tag, {"COUNT": "count_10pct"}))
         points.append((tag, files / FULL_BX_FILES, [by_point / f"priority2_existing_low__{tag}"], {
@@ -58,6 +59,7 @@ def layout(cmp_root):
             "replay_10pct": [replay / "exact_main" / tag / "count_samples"],
             "replay_full": [replay / "full_pool" / tag / "count_samples"],
             "count_1pct": [study / "corpus_1pct" / "eval" / tag / "count_samples"],
+            "count_full": [study / "full_model_low" / tag / "count_samples"],
         }, reco))
     cohorts = ("priority1_10pct_first5", "priority3_10pct_second5")
     points.append(("n0167", 167 / FULL_BX_FILES,

@@ -9,6 +9,8 @@ set -euo pipefail
 module load miniforge3/25.3.0-3-a6hh
 eval "$(conda shell.bash hook)"
 conda activate count-hdf
-python "$CT_DIR/norm42_train_10pct/hit_pileup/summarize.py" \
-  --proximity-dir "$PILEUP_ROOT/proximity" --track-dir "$PILEUP_ROOT/tracks" \
-  --output-dir "$PILEUP_ROOT"
+inputs=()
+for kind in proximity tracks distributions; do
+  [ ! -d "$PILEUP_ROOT/$kind" ] || inputs+=(--"${kind%s}"-dir "$PILEUP_ROOT/$kind")
+done
+python "$CT_DIR/norm42_train_10pct/hit_pileup/summarize.py" "${inputs[@]}" --output-dir "$PILEUP_ROOT"
